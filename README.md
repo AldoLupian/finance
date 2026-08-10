@@ -14,6 +14,18 @@ npm install
 npm run web    # or: npm run ios / npm run android
 ```
 
+## A note on native dependency versions
+
+`react-native-gesture-handler`, `react-native-reanimated`, `react-native-worklets`,
+`react-native-screens`, and `react-native-safe-area-context` are pinned to **exact**
+versions (no `^`) matching what this Expo SDK's Expo Go app has natively compiled in
+(see `node_modules/expo/bundledNativeModules.json`). If a normal `npm install` is
+allowed to drift these to newer majors/minors — e.g. gesture-handler v3, which Expo Go
+doesn't have built in yet — the app crashes at runtime on device with `undefined is not
+a function` in gesture-handler's `installUIRuntimeBindings`, even though it builds and
+looks fine in a web bundle. If you outgrow Expo Go and switch to a custom dev client
+(`expo-dev-client` / `expo run:android`), these can be unpinned and upgraded freely.
+
 ## Structure
 
 ```
