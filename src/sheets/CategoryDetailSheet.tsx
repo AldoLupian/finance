@@ -2,48 +2,43 @@ import React, { useMemo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { colors, fonts } from '../theme';
 import { useApp } from '../context/AppContext';
+import { money, monthLabel } from '../lib/format';
 
 export function CategoryDetailSheet() {
   const app = useApp();
   const { state } = app;
-  const catDetail = state.catDetail;
-  const banks = app.activeBanks();
+  const target = state.catDetail;
 
   const rows = useMemo(() => {
-    if (!catDetail) return [];
-    return app
-      .allTxRows()
-      .filter((r) => r.cat === catDetail && r.amt < 0 && banks.some((b) => b.name === r.bank));
+    if (!target) return [];
+    return state.periodTransactions.filter((t) => t.is_expense && (target.id === null ? !t.category_id : t.category_id === target.id));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [catDetail, state.catOverride, state.off, state.extraBanks]);
+  }, [target, state.periodTransactions]);
 
-  if (!catDetail) return null;
-  const total = rows.reduce((a, r) => a + Math.abs(r.amt), 0);
+  if (!target) return null;
+  const total = rows.reduce((a, r) => a + Math.abs(r.amount), 0);
 
   return (
     <View>
       <View style={styles.header}>
-        <Text style={styles.title}>{catDetail}</Text>
-        <Text style={styles.total}>{app.money(total)}</Text>
+        <Text style={styles.title}>{target.name}</Text>
+        <Text style={styles.total}>{money(total)}</Text>
       </View>
       <Text style={styles.subtitle}>
-        {rows.length} {rows.length === 1 ? 'movimiento' : 'movimientos'} · {state.month}
+        {rows.length} {rows.length === 1 ? 'movimiento' : 'movimientos'}
+        {state.latestPeriod ? ` · ${monthLabel(state.latestPeriod.year, state.latestPeriod.month)}` : ''}
       </Text>
       <View style={styles.list}>
         {rows.map((r, idx) => (
-          <Pressable
-            key={r.i}
-            style={[styles.row, idx === rows.length - 1 && styles.rowLast]}
-            onPress={() => app.openCategoryPicker(r)}
-          >
-            <Text style={styles.date}>{r.date}</Text>
+          <Pressable key={r.id} style={[styles.row, idx === rows.length - 1 && styles.rowLast]} onPress={() => app.openCategoryPicker(r)}>
+            <Text style={styles.date}>{r.transaction_date.slice(5)}</Text>
             <View style={{ flex: 1, minWidth: 0 }}>
               <Text style={styles.desc} numberOfLines={1}>
-                {r.desc}
+                {r.description}
               </Text>
-              <Text style={styles.bank}>{r.bank}</Text>
+              <Text style={styles.bank}>{app.bankById(r.bank_id)?.name ?? ''}</Text>
             </View>
-            <Text style={styles.amt}>{app.money(r.amt)}</Text>
+            <Text style={styles.amt}>{money(r.amount)}</Text>
           </Pressable>
         ))}
       </View>

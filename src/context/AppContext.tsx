@@ -1,333 +1,379 @@
-import React, { createContext, useCallback, useContext, useMemo, useRef, useState } from 'react';
-import { BANKS, Bank, CAT_LIST, CATS, HIST, HIST_PREV, TX } from '../data';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { Alert } from 'react-native';
+import * as DocumentPicker from 'expo-document-picker';
+import * as FileSystem from 'expo-file-system/legacy';
+import { useAuth } from './AuthContext';
 import { navigate } from '../navigation';
+import * as api from '../lib/api';
+import type { BankAccountType, BankRow, BankStatementRow, CategoryRow, TransactionRow } from '../lib/database.types';
+import type { ParsedTransaction } from '../lib/api';
 
-export type SheetType = 'month' | 'cat' | 'catDetail' | 'add' | 'upload' | null;
-export type UploadStep = 'pick' | 'processing' | 'ocr' | 'review' | 'done';
-export type UploadState = { bank: string; step: UploadStep; pct: number } | null;
-export type TxRow = { i: number; date: string; desc: string; bank: string; cat: string; amt: number };
-export type BankType = 'Débito' | 'Crédito' | 'Inversión';
+export type SheetType = 'cat' | 'catDetail' | 'add' | 'upload' | null;
+export type UploadStep = 'pick' | 'uploading' | 'parsing' | 'needs_review' | 'review' | 'saving' | 'done' | 'error';
+
+export type CatDetailTarget = { id: string | null; name: string };
+
+export type UploadState = {
+  bankId: string;
+  bankName: string;
+  year: number;
+  month: number;
+  step: UploadStep;
+  pct: number;
+  fileName?: string;
+  fileType?: 'pdf' | 'csv' | 'xlsx' | 'xls';
+  statementId?: string;
+  parsedRows?: ParsedTransaction[];
+  errorMessage?: string;
+} | null;
 
 type State = {
-  month: string;
+  loading: boolean;
+  banks: BankRow[];
+  categories: CategoryRow[];
+  transactions: TransactionRow[];
+  bankStatements: BankStatementRow[];
+  periodTransactions: TransactionRow[];
+  availablePeriods: { year: number; month: number }[];
+  latestPeriod: { year: number; month: number } | null;
+
   q: string;
   typeF: 'Todos' | 'Ingresos' | 'Gastos';
   bankF: string;
   sort: 'fecha' | 'monto';
-  catTx: TxRow | null;
-  catDetail: string | null;
-  customCats: string[];
+  catTx: TransactionRow | null;
+  catDetail: CatDetailTarget | null;
   addingCat: boolean;
   newCatText: string;
   addName: string;
-  addType: BankType;
-  up: UploadState;
-  histMonth: string;
-  cmpA: string;
-  cmpB: string;
-  extraBanks: Bank[];
-  off: Record<string, boolean>;
-  catOverride: Record<number, string>;
-  uploadedHSBC: boolean;
+  addType: BankAccountType;
+  histPeriod: { year: number; month: number } | null;
+  cmpA: { year: number; month: number } | null;
+  cmpB: { year: number; month: number } | null;
   sheet: SheetType;
+  up: UploadState;
 };
 
 const initialState: State = {
-  month: 'Agosto 2026',
+  loading: true,
+  banks: [],
+  categories: [],
+  transactions: [],
+  bankStatements: [],
+  periodTransactions: [],
+  availablePeriods: [],
+  latestPeriod: null,
+
   q: '',
   typeF: 'Todos',
   bankF: 'Todos',
   sort: 'fecha',
   catTx: null,
   catDetail: null,
-  customCats: [],
   addingCat: false,
   newCatText: '',
   addName: '',
-  addType: 'Débito',
-  up: null,
-  histMonth: 'Agosto',
-  cmpA: 'Julio',
-  cmpB: 'Agosto',
-  extraBanks: [],
-  off: {},
-  catOverride: {},
-  uploadedHSBC: true,
+  addType: 'debit',
+  histPeriod: null,
+  cmpA: null,
+  cmpB: null,
   sheet: null,
+  up: null,
 };
-
-function n(v: number) {
-  return v.toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-}
-function money(v: number) {
-  return '$' + n(Math.abs(v));
-}
-function signed(v: number) {
-  return (v < 0 ? '−$' : '+$') + n(Math.abs(v));
-}
-function pctDelta(current: number, previous: number) {
-  return previous ? ((current - previous) / Math.abs(previous)) * 100 : 0;
-}
-function deltaText(pct: number) {
-  return (pct >= 0 ? '+' : '−') + Math.abs(pct).toFixed(1) + '%';
-}
 
 type Ctx = {
   state: State;
-  set: (patch: Partial<State>) => void;
-  n: typeof n;
-  money: typeof money;
-  signed: typeof signed;
-
-  activeBanks: () => Bank[];
-  hasStatement: (bankName: string) => boolean;
-  allTxRows: () => TxRow[];
-
-  closeAll: () => void;
-  openMonthSheet: () => void;
-  selectMonth: (m: string) => void;
-
-  openUpload: (bank: string) => void;
-  startUpload: () => void;
-  confirmUpload: () => void;
-  goToTx: () => void;
-
-  openCategoryDetail: (cat: string) => void;
-  openCategoryPicker: (row: TxRow) => void;
-  selectCategory: (cat: string) => void;
-  startAddCategory: () => void;
-  setNewCatText: (t: string) => void;
-  saveNewCategory: () => void;
-
-  toggleBankActive: (name: string) => void;
-  openAddBank: () => void;
-  setAddName: (v: string) => void;
-  setAddType: (v: BankType) => void;
-  saveBank: () => void;
+  categoryById: (id: string | null) => CategoryRow | undefined;
+  bankById: (id: string) => BankRow | undefined;
+  refresh: () => Promise<void>;
 
   setQuery: (v: string) => void;
   setTypeFilter: (v: State['typeF']) => void;
   setBankFilter: (v: string) => void;
   toggleSort: () => void;
 
-  setHistMonth: (v: string) => void;
-  setCmpA: (v: string) => void;
-  setCmpB: (v: string) => void;
+  closeAll: () => void;
+  openCategoryPicker: (row: TransactionRow) => void;
+  openCategoryDetail: (target: CatDetailTarget) => void;
+  selectCategory: (categoryId: string) => Promise<void>;
+  startAddCategory: () => void;
+  setNewCatText: (v: string) => void;
+  saveNewCategory: () => Promise<void>;
+
+  openAddBank: () => void;
+  setAddName: (v: string) => void;
+  setAddType: (v: BankAccountType) => void;
+  saveBank: () => Promise<void>;
+  toggleBankActive: (bankId: string, isActive: boolean) => Promise<void>;
+
+  openUpload: (bankId: string, bankName: string, year: number, month: number) => void;
+  pickFile: () => Promise<void>;
+  confirmUpload: () => Promise<void>;
+  goToTx: () => void;
+
+  setHistPeriod: (p: { year: number; month: number }) => void;
+  setCmpA: (p: { year: number; month: number }) => void;
+  setCmpB: (p: { year: number; month: number }) => void;
 };
 
 const AppContext = createContext<Ctx | null>(null);
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
+  const { session } = useAuth();
+  const userId = session?.user.id ?? null;
   const [state, setState] = useState<State>(initialState);
-  const timer = useRef<ReturnType<typeof setInterval> | null>(null);
-  const stateRef = useRef(state);
-  stateRef.current = state;
-
   const set = useCallback((patch: Partial<State>) => setState((s) => ({ ...s, ...patch })), []);
 
-  const activeBanks = useCallback(() => {
-    const all = [...BANKS, ...state.extraBanks];
-    return all.filter((b) => !state.off[b.name]);
-  }, [state.extraBanks, state.off]);
-
-  const hasStatement = useCallback(
-    (bankName: string) => {
-      if (bankName === 'HSBC') return state.uploadedHSBC;
-      return BANKS.some((b) => b.name === bankName);
-    },
-    [state.uploadedHSBC]
-  );
-
-  const allTxRows = useCallback((): TxRow[] => {
-    return TX.map((t, i) => ({
-      i,
-      date: t[0],
-      desc: t[1],
-      bank: t[2],
-      cat: state.catOverride[i] || t[3],
-      amt: t[4],
+  const refresh = useCallback(async () => {
+    if (!userId) return;
+    const [banks, categories, transactions, bankStatements, availablePeriods, latestPeriod] = await Promise.all([
+      api.listBanks(),
+      api.listCategories(),
+      api.listTransactions(),
+      api.listBankStatements(),
+      api.listAvailablePeriods(),
+      api.getLatestProcessedPeriod(),
+    ]);
+    const periodTransactions = latestPeriod ? await api.listTransactionsForPeriod(latestPeriod.year, latestPeriod.month) : [];
+    setState((s) => ({
+      ...s,
+      loading: false,
+      banks,
+      categories,
+      transactions,
+      bankStatements,
+      availablePeriods,
+      latestPeriod,
+      periodTransactions,
+      histPeriod: s.histPeriod ?? latestPeriod,
+      cmpA: s.cmpA ?? availablePeriods[1] ?? latestPeriod,
+      cmpB: s.cmpB ?? latestPeriod,
     }));
-  }, [state.catOverride]);
+  }, [userId]);
 
-  const clearTimer = () => {
-    if (timer.current) {
-      clearInterval(timer.current);
-      timer.current = null;
-    }
-  };
+  useEffect(() => {
+    if (userId) refresh();
+    else setState(initialState);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userId]);
 
-  const closeAll = useCallback(() => {
-    clearTimer();
-    set({ sheet: null, up: null, catTx: null, catDetail: null, addingCat: false, newCatText: '' });
-  }, [set]);
+  const categoryById = useCallback((id: string | null) => (id ? state.categories.find((c) => c.id === id) : undefined), [state.categories]);
+  const bankById = useCallback((id: string) => state.banks.find((b) => b.id === id), [state.banks]);
 
-  const openMonthSheet = useCallback(() => set({ sheet: 'month' }), [set]);
-  const selectMonth = useCallback((m: string) => set({ month: m, sheet: null }), [set]);
+  const setQuery = useCallback((v: string) => set({ q: v }), [set]);
+  const setTypeFilter = useCallback((v: State['typeF']) => set({ typeF: v }), [set]);
+  const setBankFilter = useCallback((v: string) => set({ bankF: v }), [set]);
+  const toggleSort = useCallback(() => setState((s) => ({ ...s, sort: s.sort === 'fecha' ? 'monto' : 'fecha' })), []);
 
-  const openUpload = useCallback(
-    (bank: string) => {
-      clearTimer();
-      set({ sheet: 'upload', up: { bank, step: 'pick', pct: 0 } });
-    },
+  const closeAll = useCallback(
+    () => set({ sheet: null, catTx: null, catDetail: null, addingCat: false, newCatText: '', up: null, addName: '' }),
     [set]
   );
 
-  const startUpload = useCallback(() => {
-    const bank = stateRef.current.up?.bank;
-    if (!bank) return;
-    set({ up: { bank, step: 'processing', pct: 4 } });
-    clearTimer();
-    timer.current = setInterval(() => {
-      setState((s) => {
-        if (!s.up) return s;
-        const pct = Math.min(100, s.up.pct + 7);
-        const step: UploadStep = pct >= 100 ? 'review' : pct > 46 ? 'ocr' : 'processing';
-        if (pct >= 100) clearTimer();
-        return { ...s, up: { bank: s.up.bank, step, pct } };
-      });
-    }, 260);
-  }, [set]);
+  const openCategoryPicker = useCallback((row: TransactionRow) => set({ sheet: 'cat', catTx: row }), [set]);
+  const openCategoryDetail = useCallback((target: CatDetailTarget) => set({ sheet: 'catDetail', catDetail: target }), [set]);
 
-  const confirmUpload = useCallback(() => {
-    setState((s) => (s.up ? { ...s, up: { bank: s.up.bank, step: 'done', pct: 100 }, uploadedHSBC: true } : s));
-  }, []);
+  const selectCategory = useCallback(
+    async (categoryId: string) => {
+      if (!userId || !state.catTx) return;
+      await api.updateTransactionCategory(userId, state.catTx.id, categoryId);
+      await refresh();
+      setState((s) => (s.catTx ? { ...s, catTx: { ...s.catTx, category_id: categoryId } } : s));
+    },
+    [userId, state.catTx, refresh]
+  );
+
+  const startAddCategory = useCallback(() => set({ addingCat: true }), [set]);
+  const setNewCatText = useCallback((v: string) => set({ newCatText: v }), [set]);
+
+  const saveNewCategory = useCallback(async () => {
+    const nm = state.newCatText.trim();
+    if (!nm || !userId) return;
+    const type = state.catTx && state.catTx.amount >= 0 ? 'income' : 'expense';
+    const created = await api.createCategory(userId, nm, type);
+    await refresh();
+    setState((s) => ({ ...s, addingCat: false, newCatText: '' }));
+    await selectCategory(created.id);
+  }, [state.newCatText, state.catTx, userId, refresh, selectCategory]);
+
+  const openAddBank = useCallback(() => set({ sheet: 'add' }), [set]);
+  const setAddName = useCallback((v: string) => set({ addName: v }), [set]);
+  const setAddType = useCallback((v: BankAccountType) => set({ addType: v }), [set]);
+
+  const saveBank = useCallback(async () => {
+    const nm = state.addName.trim();
+    if (!nm || !userId) return;
+    await api.createBank(userId, { name: nm, account_type: state.addType });
+    await refresh();
+    set({ addName: '', sheet: null });
+  }, [state.addName, state.addType, userId, refresh, set]);
+
+  const toggleBankActive = useCallback(
+    async (bankId: string, isActive: boolean) => {
+      if (!userId) return;
+      await api.setBankActive(userId, bankId, isActive);
+      await refresh();
+    },
+    [userId, refresh]
+  );
+
+  const openUpload = useCallback(
+    (bankId: string, bankName: string, year: number, month: number) => set({ sheet: 'upload', up: { bankId, bankName, year, month, step: 'pick', pct: 0 } }),
+    [set]
+  );
+
+  const pickFile = useCallback(async () => {
+    if (!userId) return;
+    const up = state.up;
+    if (!up) return;
+
+    const result = await DocumentPicker.getDocumentAsync({
+      type: ['application/pdf', 'text/csv', 'text/comma-separated-values', 'application/vnd.ms-excel', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'],
+      copyToCacheDirectory: true,
+    });
+    if (result.canceled || !result.assets?.[0]) return;
+    const asset = result.assets[0];
+    const ext = (asset.name.split('.').pop() || '').toLowerCase();
+    const fileType: 'pdf' | 'csv' | 'xlsx' | 'xls' = ext === 'pdf' ? 'pdf' : ext === 'csv' ? 'csv' : ext === 'xlsx' ? 'xlsx' : ext === 'xls' ? 'xls' : 'csv';
+
+    setState((s) => (s.up ? { ...s, up: { ...s.up, step: 'uploading', pct: 20, fileName: asset.name, fileType } } : s));
+
+    try {
+      const documentHash = await api.hashFile(asset.uri);
+
+      const dupByHash = await api.findStatementByHash(up.bankId, documentHash);
+      if (dupByHash) {
+        Alert.alert('Archivo ya cargado', 'Este mismo archivo ya fue subido antes para este banco.');
+        setState((s) => (s.up ? { ...s, up: { ...s.up, step: 'pick', pct: 0 } } : s));
+        return;
+      }
+
+      const existing = await api.findExistingStatement(up.bankId, up.year, up.month);
+      if (existing) {
+        const confirmed = await confirmAsync(
+          'Ya existe un estado de cuenta',
+          `Ya subiste un documento para este banco en ese periodo. ¿Quieres reemplazarlo? Se eliminarán los movimientos extraídos del anterior.`
+        );
+        if (!confirmed) {
+          setState((s) => (s.up ? { ...s, up: { ...s.up, step: 'pick', pct: 0 } } : s));
+          return;
+        }
+      }
+
+      const path = api.statementStoragePath(userId, up.bankId, up.year, up.month, asset.name);
+      await api.uploadStatementFile(path, asset.uri, mimeTypeFor(fileType));
+
+      const fileInfo = await FileSystem.getInfoAsync(asset.uri);
+      const fileSize = fileInfo.exists && 'size' in fileInfo ? fileInfo.size : asset.size ?? 0;
+
+      const statement = existing
+        ? await api.replaceBankStatement(userId, existing, { fileName: asset.name, filePath: path, fileType, fileSize, documentHash })
+        : await api.createBankStatement({ userId, bankId: up.bankId, year: up.year, month: up.month, fileName: asset.name, filePath: path, fileType, fileSize, documentHash });
+
+      setState((s) => (s.up ? { ...s, up: { ...s.up, step: 'parsing', pct: 55, statementId: statement.id } } : s));
+      await api.setStatementStatus(statement.id, 'processing');
+
+      if (fileType !== 'csv') {
+        const message = 'La extracción automática de PDF y Excel todavía no está integrada — solo CSV se procesa por ahora. El documento quedó guardado y puedes revisarlo manualmente.';
+        await api.setStatementStatus(statement.id, 'needs_review', message);
+        setState((s) => (s.up ? { ...s, up: { ...s.up, step: 'needs_review', pct: 100, errorMessage: message } } : s));
+        await refresh();
+        return;
+      }
+
+      const text = await FileSystem.readAsStringAsync(asset.uri, { encoding: 'utf8' });
+      const parsedRows = parseCsv(text);
+      if (parsedRows.length === 0) {
+        const message = 'No se encontraron movimientos en el CSV. Verifica que tenga columnas fecha, descripción y monto.';
+        await api.setStatementStatus(statement.id, 'needs_review', message);
+        setState((s) => (s.up ? { ...s, up: { ...s.up, step: 'needs_review', pct: 100, errorMessage: message } } : s));
+        await refresh();
+        return;
+      }
+
+      setState((s) => (s.up ? { ...s, up: { ...s.up, step: 'review', pct: 80, parsedRows } } : s));
+    } catch (err: any) {
+      const message = err?.message ?? 'Ocurrió un error inesperado.';
+      if (state.up?.statementId) await api.setStatementStatus(state.up.statementId, 'error', message).catch(() => {});
+      setState((s) => (s.up ? { ...s, up: { ...s.up, step: 'error', pct: 0, errorMessage: message } } : s));
+    }
+  }, [userId, state.up, refresh]);
+
+  const confirmUpload = useCallback(async () => {
+    const up = state.up;
+    if (!userId || !up || !up.statementId || !up.parsedRows) return;
+    setState((s) => (s.up ? { ...s, up: { ...s.up, step: 'saving', pct: 90 } } : s));
+    await api.insertTransactionsIdempotent(userId, up.bankId, up.statementId, up.parsedRows);
+    await api.setStatementStatus(up.statementId, 'processed');
+    await refresh();
+    setState((s) => (s.up ? { ...s, up: { ...s.up, step: 'done', pct: 100 } } : s));
+  }, [userId, state.up, refresh]);
 
   const goToTx = useCallback(() => {
     set({ sheet: null, up: null });
     navigate('Transactions');
   }, [set]);
 
-  const openCategoryDetail = useCallback((cat: string) => set({ sheet: 'catDetail', catDetail: cat }), [set]);
-  const openCategoryPicker = useCallback((row: TxRow) => set({ sheet: 'cat', catTx: row }), [set]);
-
-  const selectCategory = useCallback(
-    (cat: string) => {
-      setState((s) => {
-        if (!s.catTx) return s;
-        const catOverride = { ...s.catOverride, [s.catTx.i]: cat };
-        return { ...s, catOverride, catTx: { ...s.catTx, cat } };
-      });
-    },
-    []
-  );
-
-  const startAddCategory = useCallback(() => set({ addingCat: true }), [set]);
-  const setNewCatText = useCallback((t: string) => set({ newCatText: t }), [set]);
-
-  const saveNewCategory = useCallback(() => {
-    setState((s) => {
-      const nm = s.newCatText.trim();
-      if (!nm || !s.catTx) return s;
-      const catOverride = { ...s.catOverride, [s.catTx.i]: nm };
-      const customCats = s.customCats.includes(nm) ? s.customCats : [...s.customCats, nm];
-      return {
-        ...s,
-        catOverride,
-        catTx: { ...s.catTx, cat: nm },
-        customCats,
-        addingCat: false,
-        newCatText: '',
-      };
-    });
-  }, []);
-
-  const toggleBankActive = useCallback((name: string) => {
-    setState((s) => ({ ...s, off: { ...s.off, [name]: !s.off[name] } }));
-  }, []);
-
-  const openAddBank = useCallback(() => set({ sheet: 'add' }), [set]);
-  const setAddName = useCallback((v: string) => set({ addName: v }), [set]);
-  const setAddType = useCallback((v: BankType) => set({ addType: v }), [set]);
-
-  const saveBank = useCallback(() => {
-    setState((s) => {
-      const nm = s.addName.trim();
-      if (!nm) return s;
-      const extraBanks = [
-        ...s.extraBanks,
-        { name: nm, mono: nm.slice(0, 2).toUpperCase(), tile: '#6E6A63', inc: 0, exp: 0, tx: 0 },
-      ];
-      return { ...s, extraBanks, addName: '', sheet: null };
-    });
-    navigate('Dashboard');
-  }, []);
-
-  const setQuery = useCallback((v: string) => set({ q: v }), [set]);
-  const setTypeFilter = useCallback((v: State['typeF']) => set({ typeF: v }), [set]);
-  const setBankFilter = useCallback((v: string) => set({ bankF: v }), [set]);
-  const toggleSort = useCallback(() => {
-    setState((s) => ({ ...s, sort: s.sort === 'fecha' ? 'monto' : 'fecha' }));
-  }, []);
-
-  const setHistMonth = useCallback((v: string) => set({ histMonth: v }), [set]);
-  const setCmpA = useCallback((v: string) => set({ cmpA: v }), [set]);
-  const setCmpB = useCallback((v: string) => set({ cmpB: v }), [set]);
+  const setHistPeriod = useCallback((p: { year: number; month: number }) => set({ histPeriod: p }), [set]);
+  const setCmpA = useCallback((p: { year: number; month: number }) => set({ cmpA: p }), [set]);
+  const setCmpB = useCallback((p: { year: number; month: number }) => set({ cmpB: p }), [set]);
 
   const value = useMemo<Ctx>(
     () => ({
       state,
-      set,
-      n,
-      money,
-      signed,
-      activeBanks,
-      hasStatement,
-      allTxRows,
-      closeAll,
-      openMonthSheet,
-      selectMonth,
-      openUpload,
-      startUpload,
-      confirmUpload,
-      goToTx,
-      openCategoryDetail,
-      openCategoryPicker,
-      selectCategory,
-      startAddCategory,
-      setNewCatText,
-      saveNewCategory,
-      toggleBankActive,
-      openAddBank,
-      setAddName,
-      setAddType,
-      saveBank,
+      categoryById,
+      bankById,
+      refresh,
       setQuery,
       setTypeFilter,
       setBankFilter,
       toggleSort,
-      setHistMonth,
+      closeAll,
+      openCategoryPicker,
+      openCategoryDetail,
+      selectCategory,
+      startAddCategory,
+      setNewCatText,
+      saveNewCategory,
+      openAddBank,
+      setAddName,
+      setAddType,
+      saveBank,
+      toggleBankActive,
+      openUpload,
+      pickFile,
+      confirmUpload,
+      goToTx,
+      setHistPeriod,
       setCmpA,
       setCmpB,
     }),
     [
       state,
-      set,
-      activeBanks,
-      hasStatement,
-      allTxRows,
-      closeAll,
-      openMonthSheet,
-      selectMonth,
-      openUpload,
-      startUpload,
-      confirmUpload,
-      goToTx,
-      openCategoryDetail,
-      openCategoryPicker,
-      selectCategory,
-      startAddCategory,
-      setNewCatText,
-      saveNewCategory,
-      toggleBankActive,
-      openAddBank,
-      setAddName,
-      setAddType,
-      saveBank,
+      categoryById,
+      bankById,
+      refresh,
       setQuery,
       setTypeFilter,
       setBankFilter,
       toggleSort,
-      setHistMonth,
+      closeAll,
+      openCategoryPicker,
+      openCategoryDetail,
+      selectCategory,
+      startAddCategory,
+      setNewCatText,
+      saveNewCategory,
+      openAddBank,
+      setAddName,
+      setAddType,
+      saveBank,
+      toggleBankActive,
+      openUpload,
+      pickFile,
+      confirmUpload,
+      goToTx,
+      setHistPeriod,
       setCmpA,
       setCmpB,
     ]
@@ -342,4 +388,78 @@ export function useApp() {
   return ctx;
 }
 
-export { CATS, CAT_LIST, HIST, HIST_PREV, pctDelta, deltaText };
+// ----------------------------------------------------------------------------
+// Helpers
+// ----------------------------------------------------------------------------
+function mimeTypeFor(fileType: 'pdf' | 'csv' | 'xlsx' | 'xls') {
+  switch (fileType) {
+    case 'pdf':
+      return 'application/pdf';
+    case 'csv':
+      return 'text/csv';
+    case 'xlsx':
+      return 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+    case 'xls':
+      return 'application/vnd.ms-excel';
+  }
+}
+
+function confirmAsync(title: string, message: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    Alert.alert(title, message, [
+      { text: 'Cancelar', style: 'cancel', onPress: () => resolve(false) },
+      { text: 'Reemplazar', style: 'destructive', onPress: () => resolve(true) },
+    ]);
+  });
+}
+
+/**
+ * Minimal CSV parser for a `date,description,amount[,reference]` shape
+ * (header row optional, auto-detected). This is the one file format this
+ * app genuinely parses end to end — PDF/XLSX are stored and flagged
+ * `needs_review` rather than faked. Swap this for a real parser (or an
+ * Edge Function calling a proper OCR/statement-parsing service for PDFs)
+ * without touching anything else — the rest of the pipeline only depends
+ * on getting back a ParsedTransaction[].
+ */
+function parseCsv(text: string): ParsedTransaction[] {
+  const lines = text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0);
+  if (lines.length === 0) return [];
+
+  const looksLikeHeader = /[a-zA-Z]/.test(lines[0]) && !/\d{4}-\d{2}-\d{2}/.test(lines[0]);
+  const dataLines = looksLikeHeader ? lines.slice(1) : lines;
+
+  const rows: ParsedTransaction[] = [];
+  for (const line of dataLines) {
+    const cols = line.split(',').map((c) => c.trim().replace(/^"|"$/g, ''));
+    if (cols.length < 3) continue;
+    const [dateRaw, description, amountRaw, reference] = cols;
+    const date = normalizeDate(dateRaw);
+    const amount = Number(amountRaw.replace(/[^0-9.-]/g, ''));
+    if (!date || Number.isNaN(amount)) continue;
+    rows.push({
+      transaction_date: date,
+      description,
+      original_description: description,
+      amount,
+      is_income: amount > 0,
+      is_expense: amount < 0,
+      transaction_type: amount > 0 ? 'income' : 'expense',
+      reference: reference || null,
+    });
+  }
+  return rows;
+}
+
+function normalizeDate(raw: string): string | null {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+  const m = raw.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (m) {
+    const [, d, mo, y] = m;
+    return `${y}-${mo.padStart(2, '0')}-${d.padStart(2, '0')}`;
+  }
+  return null;
+}

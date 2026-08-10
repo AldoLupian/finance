@@ -1,7 +1,7 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { colors, fonts } from '../theme';
-import { useApp, CAT_LIST } from '../context/AppContext';
+import { useApp } from '../context/AppContext';
 
 export function CategorySheet() {
   const app = useApp();
@@ -9,25 +9,24 @@ export function CategorySheet() {
   const catTx = state.catTx;
   if (!catTx) return null;
 
-  const options = [...CAT_LIST, ...state.customCats.filter((c) => !CAT_LIST.includes(c))];
   const canSave = state.newCatText.trim().length > 0;
 
   return (
     <View>
       <Text style={styles.title}>Cambiar categoría</Text>
       <Text style={styles.subtitle}>
-        {catTx.desc} · {catTx.date}
+        {catTx.description} · {catTx.transaction_date}
       </Text>
       <View style={styles.chips}>
-        {options.map((c) => {
-          const active = catTx.cat === c;
+        {state.categories.map((c) => {
+          const active = catTx.category_id === c.id;
           return (
             <Pressable
-              key={c}
+              key={c.id}
               style={[styles.chip, { backgroundColor: active ? colors.ink : colors.card, borderColor: active ? colors.ink : colors.borderChip }]}
-              onPress={() => app.selectCategory(c)}
+              onPress={() => app.selectCategory(c.id)}
             >
-              <Text style={[styles.chipText, { color: active ? '#fff' : '#57534C' }]}>{c}</Text>
+              <Text style={[styles.chipText, { color: active ? '#fff' : '#57534C' }]}>{c.name}</Text>
             </Pressable>
           );
         })}
@@ -42,10 +41,7 @@ export function CategorySheet() {
             placeholderTextColor={colors.textMuted}
             style={styles.input}
           />
-          <Pressable
-            style={[styles.saveBtn, { backgroundColor: canSave ? colors.ink : '#C7C2B8' }]}
-            onPress={app.saveNewCategory}
-          >
+          <Pressable style={[styles.saveBtn, { backgroundColor: canSave ? colors.ink : '#C7C2B8' }]} onPress={app.saveNewCategory}>
             <Text style={styles.saveBtnText}>Agregar</Text>
           </Pressable>
         </View>

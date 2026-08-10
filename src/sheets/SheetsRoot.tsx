@@ -1,7 +1,6 @@
 import React from 'react';
 import { BottomSheet } from '../components/BottomSheet';
 import { useApp } from '../context/AppContext';
-import { MonthSheet } from './MonthSheet';
 import { CategorySheet } from './CategorySheet';
 import { CategoryDetailSheet } from './CategoryDetailSheet';
 import { AddBankSheet } from './AddBankSheet';
@@ -13,7 +12,6 @@ export function SheetsRoot() {
 
   return (
     <BottomSheet visible={!!sheet} onClose={app.closeAll}>
-      {sheet === 'month' && <MonthSheet />}
       {sheet === 'cat' && <CategorySheet />}
       {sheet === 'catDetail' && <CategoryDetailSheet />}
       {sheet === 'add' && <AddBankSheet />}
