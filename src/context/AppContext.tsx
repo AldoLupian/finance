@@ -296,7 +296,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (fileType === 'pdf') {
         setState((s) => (s.up ? { ...s, up: { ...s.up, pct: 65 } } : s));
         try {
-          parsedRows = await api.extractPdfTransactions(path);
+          parsedRows = await api.extractPdfTransactions(path, up.year, up.month);
         } catch (err: any) {
           const message = err?.message ?? 'No se pudo extraer el documento.';
           await api.setStatementStatus(statement.id, 'needs_review', message);
