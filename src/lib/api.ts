@@ -263,6 +263,18 @@ export async function insertTransactionsIdempotent(
   return data?.length ?? 0;
 }
 
+/** Extracts transactions from a PDF statement via the extract-statement-pdf Edge Function (Claude reads the PDF directly). */
+export async function extractPdfTransactions(path: string): Promise<ParsedTransaction[]> {
+  const { data, error } = await supabase.functions.invoke('extract-statement-pdf', { body: { path } });
+  if (error) {
+    // supabase-js only gives a generic "non-2xx status" message by default —
+    // the function's own { error: string } body is on error.context (the raw Response).
+    const body = await (error as { context?: Response }).context?.json().catch(() => null);
+    throw new Error(body?.error ?? error.message);
+  }
+  return data.transactions as ParsedTransaction[];
+}
+
 // ----------------------------------------------------------------------------
 // Storage + hashing
 // ----------------------------------------------------------------------------

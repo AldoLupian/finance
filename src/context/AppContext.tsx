@@ -284,18 +284,36 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setState((s) => (s.up ? { ...s, up: { ...s.up, step: 'parsing', pct: 55, statementId: statement.id } } : s));
       await api.setStatementStatus(statement.id, 'processing');
 
-      if (fileType !== 'csv') {
-        const message = 'La extracción automática de PDF y Excel todavía no está integrada — solo CSV se procesa por ahora. El documento quedó guardado y puedes revisarlo manualmente.';
+      if (fileType === 'xlsx' || fileType === 'xls') {
+        const message = 'La extracción automática de Excel todavía no está integrada — solo PDF y CSV se procesan por ahora. El documento quedó guardado y puedes revisarlo manualmente.';
         await api.setStatementStatus(statement.id, 'needs_review', message);
         setState((s) => (s.up ? { ...s, up: { ...s.up, step: 'needs_review', pct: 100, errorMessage: message } } : s));
         await refresh();
         return;
       }
 
-      const text = await FileSystem.readAsStringAsync(asset.uri, { encoding: 'utf8' });
-      const parsedRows = parseCsv(text);
+      let parsedRows: ParsedTransaction[];
+      if (fileType === 'pdf') {
+        setState((s) => (s.up ? { ...s, up: { ...s.up, pct: 65 } } : s));
+        try {
+          parsedRows = await api.extractPdfTransactions(path);
+        } catch (err: any) {
+          const message = err?.message ?? 'No se pudo extraer el documento.';
+          await api.setStatementStatus(statement.id, 'needs_review', message);
+          setState((s) => (s.up ? { ...s, up: { ...s.up, step: 'needs_review', pct: 100, errorMessage: message } } : s));
+          await refresh();
+          return;
+        }
+      } else {
+        const text = await FileSystem.readAsStringAsync(asset.uri, { encoding: 'utf8' });
+        parsedRows = parseCsv(text);
+      }
+
       if (parsedRows.length === 0) {
-        const message = 'No se encontraron movimientos en el CSV. Verifica que tenga columnas fecha, descripción y monto.';
+        const message =
+          fileType === 'pdf'
+            ? 'No se encontraron movimientos en el documento.'
+            : 'No se encontraron movimientos en el CSV. Verifica que tenga columnas fecha, descripción y monto.';
         await api.setStatementStatus(statement.id, 'needs_review', message);
         setState((s) => (s.up ? { ...s, up: { ...s.up, step: 'needs_review', pct: 100, errorMessage: message } } : s));
         await refresh();
