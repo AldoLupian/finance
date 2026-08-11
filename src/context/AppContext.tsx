@@ -234,7 +234,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
     const result = await DocumentPicker.getDocumentAsync({
       type: ['application/pdf', 'text/csv', 'text/comma-separated-values', 'application/vnd.ms-excel', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'],
-      copyToCacheDirectory: true,
+      // false, not true: in Expo Go, copyToCacheDirectory writes into the raw
+      // Android cache dir, which sits outside Expo Go's per-project scoped
+      // storage sandbox — expo-file-system then can't read it back ("isn't
+      // readable"). Leaving the picker's original content:// URI untouched
+      // avoids that copy and reads fine, both in Expo Go and dev/standalone
+      // builds.
+      copyToCacheDirectory: false,
     });
     if (result.canceled || !result.assets?.[0]) return;
     const asset = result.assets[0];
