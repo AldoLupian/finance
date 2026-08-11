@@ -5,6 +5,8 @@ import { CategorySheet } from './CategorySheet';
 import { CategoryDetailSheet } from './CategoryDetailSheet';
 import { AddBankSheet } from './AddBankSheet';
 import { UploadSheet } from './UploadSheet';
+import { UserMenuSheet } from './UserMenuSheet';
+import { MonthSheet } from './MonthSheet';
 
 export function SheetsRoot() {
   const app = useApp();
@@ -16,6 +18,8 @@ export function SheetsRoot() {
       {sheet === 'catDetail' && <CategoryDetailSheet />}
       {sheet === 'add' && <AddBankSheet />}
       {sheet === 'upload' && <UploadSheet />}
+      {sheet === 'userMenu' && <UserMenuSheet />}
+      {sheet === 'month' && <MonthSheet />}
     </BottomSheet>
   );
 }

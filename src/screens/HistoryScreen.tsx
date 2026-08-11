@@ -1,41 +1,15 @@
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { ScreenLayout } from '../components/ScreenLayout';
 import { Card } from '../components/Card';
 import { CategoryBar } from '../components/CategoryBar';
 import { colors, fonts } from '../theme';
 import { useApp } from '../context/AppContext';
-import * as api from '../lib/api';
+import { usePeriodTransactions } from '../hooks/usePeriodTransactions';
 import type { TransactionRow } from '../lib/database.types';
 import { money, n, monthLabel, monthName, pctDelta, deltaText } from '../lib/format';
 
 type Period = { year: number; month: number };
-
-function usePeriodTransactions(period: Period | null) {
-  const [rows, setRows] = useState<TransactionRow[]>([]);
-  const [loading, setLoading] = useState(false);
-  useEffect(() => {
-    let cancelled = false;
-    if (!period) {
-      setRows([]);
-      return;
-    }
-    setLoading(true);
-    api
-      .listTransactionsForPeriod(period.year, period.month)
-      .then((r) => {
-        if (!cancelled) {
-          setRows(r as unknown as TransactionRow[]);
-          setLoading(false);
-        }
-      })
-      .catch(() => setLoading(false));
-    return () => {
-      cancelled = true;
-    };
-  }, [period?.year, period?.month]);
-  return { rows, loading };
-}
 
 function summarize(rows: TransactionRow[]) {
   const inc = rows.filter((t) => t.is_income).reduce((a, t) => a + t.amount, 0);

@@ -8,10 +8,10 @@ import * as api from '../lib/api';
 import type { BankAccountType, BankRow, BankStatementRow, CategoryRow, TransactionRow } from '../lib/database.types';
 import type { ParsedTransaction } from '../lib/api';
 
-export type SheetType = 'cat' | 'catDetail' | 'add' | 'upload' | null;
+export type SheetType = 'cat' | 'catDetail' | 'add' | 'upload' | 'userMenu' | 'month' | null;
 export type UploadStep = 'pick' | 'uploading' | 'parsing' | 'needs_review' | 'review' | 'saving' | 'done' | 'error';
 
-export type CatDetailTarget = { id: string | null; name: string };
+export type CatDetailTarget = { id: string | null; name: string; period: { year: number; month: number } | null };
 
 export type UploadState = {
   bankId: string;
@@ -33,7 +33,6 @@ type State = {
   categories: CategoryRow[];
   transactions: TransactionRow[];
   bankStatements: BankStatementRow[];
-  periodTransactions: TransactionRow[];
   availablePeriods: { year: number; month: number }[];
   latestPeriod: { year: number; month: number } | null;
 
@@ -50,6 +49,7 @@ type State = {
   histPeriod: { year: number; month: number } | null;
   cmpA: { year: number; month: number } | null;
   cmpB: { year: number; month: number } | null;
+  dashboardPeriod: { year: number; month: number } | null;
   sheet: SheetType;
   up: UploadState;
 };
@@ -60,7 +60,6 @@ const initialState: State = {
   categories: [],
   transactions: [],
   bankStatements: [],
-  periodTransactions: [],
   availablePeriods: [],
   latestPeriod: null,
 
@@ -77,6 +76,7 @@ const initialState: State = {
   histPeriod: null,
   cmpA: null,
   cmpB: null,
+  dashboardPeriod: null,
   sheet: null,
   up: null,
 };
@@ -93,6 +93,7 @@ type Ctx = {
   toggleSort: () => void;
 
   closeAll: () => void;
+  openUserMenu: () => void;
   openCategoryPicker: (row: TransactionRow) => void;
   openCategoryDetail: (target: CatDetailTarget) => void;
   selectCategory: (categoryId: string) => Promise<void>;
@@ -114,6 +115,9 @@ type Ctx = {
   setHistPeriod: (p: { year: number; month: number }) => void;
   setCmpA: (p: { year: number; month: number }) => void;
   setCmpB: (p: { year: number; month: number }) => void;
+
+  openMonthSheet: () => void;
+  setDashboardPeriod: (p: { year: number; month: number }) => void;
 };
 
 const AppContext = createContext<Ctx | null>(null);
@@ -134,7 +138,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       api.listAvailablePeriods(),
       api.getLatestProcessedPeriod(),
     ]);
-    const periodTransactions = latestPeriod ? await api.listTransactionsForPeriod(latestPeriod.year, latestPeriod.month) : [];
     setState((s) => ({
       ...s,
       loading: false,
@@ -144,10 +147,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       bankStatements,
       availablePeriods,
       latestPeriod,
-      periodTransactions,
       histPeriod: s.histPeriod ?? latestPeriod,
       cmpA: s.cmpA ?? availablePeriods[1] ?? latestPeriod,
       cmpB: s.cmpB ?? latestPeriod,
+      dashboardPeriod: s.dashboardPeriod ?? latestPeriod,
     }));
   }, [userId]);
 
@@ -169,6 +172,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     () => set({ sheet: null, catTx: null, catDetail: null, addingCat: false, newCatText: '', up: null, addName: '' }),
     [set]
   );
+
+  const openUserMenu = useCallback(() => set({ sheet: 'userMenu' }), [set]);
 
   const openCategoryPicker = useCallback((row: TransactionRow) => set({ sheet: 'cat', catTx: row }), [set]);
   const openCategoryDetail = useCallback((target: CatDetailTarget) => set({ sheet: 'catDetail', catDetail: target }), [set]);
@@ -318,6 +323,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const setCmpA = useCallback((p: { year: number; month: number }) => set({ cmpA: p }), [set]);
   const setCmpB = useCallback((p: { year: number; month: number }) => set({ cmpB: p }), [set]);
 
+  const openMonthSheet = useCallback(() => set({ sheet: 'month' }), [set]);
+  const setDashboardPeriod = useCallback((p: { year: number; month: number }) => set({ dashboardPeriod: p, sheet: null }), [set]);
+
   const value = useMemo<Ctx>(
     () => ({
       state,
@@ -329,6 +337,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setBankFilter,
       toggleSort,
       closeAll,
+      openUserMenu,
       openCategoryPicker,
       openCategoryDetail,
       selectCategory,
@@ -347,6 +356,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setHistPeriod,
       setCmpA,
       setCmpB,
+      openMonthSheet,
+      setDashboardPeriod,
     }),
     [
       state,
@@ -358,6 +369,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setBankFilter,
       toggleSort,
       closeAll,
+      openUserMenu,
       openCategoryPicker,
       openCategoryDetail,
       selectCategory,
@@ -376,6 +388,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setHistPeriod,
       setCmpA,
       setCmpB,
+      openMonthSheet,
+      setDashboardPeriod,
     ]
   );
 

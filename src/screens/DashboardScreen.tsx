@@ -7,6 +7,7 @@ import { Card } from '../components/Card';
 import { CategoryBar } from '../components/CategoryBar';
 import { colors, fonts } from '../theme';
 import { useApp } from '../context/AppContext';
+import { usePeriodTransactions } from '../hooks/usePeriodTransactions';
 import { money, n, signed, monthLabel } from '../lib/format';
 import { RootDrawerParamList } from '../navigation';
 
@@ -14,23 +15,26 @@ export default function DashboardScreen() {
   const app = useApp();
   const navigation = useNavigation<DrawerNavigationProp<RootDrawerParamList>>();
   const { state } = app;
+  const dashboardPeriod = state.dashboardPeriod;
+  const isLatest = !!dashboardPeriod && !!state.latestPeriod && dashboardPeriod.year === state.latestPeriod.year && dashboardPeriod.month === state.latestPeriod.month;
 
+  const { rows: dashboardTx } = usePeriodTransactions(dashboardPeriod);
   const activeBanks = state.banks.filter((b) => b.is_active);
-  const periodTx = state.periodTransactions.filter((t) => activeBanks.some((b) => b.id === t.bank_id));
+  const periodTx = dashboardTx.filter((t) => activeBanks.some((b) => b.id === t.bank_id));
 
   const inc = periodTx.filter((t) => t.is_income).reduce((a, t) => a + t.amount, 0);
   const exp = periodTx.filter((t) => t.is_expense).reduce((a, t) => a + Math.abs(t.amount), 0);
   const txCount = periodTx.length;
 
-  const missing = state.latestPeriod
+  const missing = dashboardPeriod
     ? activeBanks.filter(
         (b) =>
           !state.bankStatements.some(
-            (s) => s.bank_id === b.id && s.statement_year === state.latestPeriod!.year && s.statement_month === state.latestPeriod!.month && s.processing_status === 'processed'
+            (s) => s.bank_id === b.id && s.statement_year === dashboardPeriod.year && s.statement_month === dashboardPeriod.month && s.processing_status === 'processed'
           )
       )
     : [];
-  const allClear = !!state.latestPeriod && missing.length === 0 && activeBanks.length > 0;
+  const allClear = !!dashboardPeriod && missing.length === 0 && activeBanks.length > 0;
 
   const otrosRows = periodTx.filter((t) => t.is_expense && !t.category_id);
 
@@ -75,8 +79,12 @@ export default function DashboardScreen() {
 
   return (
     <ScreenLayout title="Resumen">
-      {state.latestPeriod ? (
-        <Text style={styles.periodLabel}>{monthLabel(state.latestPeriod.year, state.latestPeriod.month)}</Text>
+      {dashboardPeriod ? (
+        <Pressable style={styles.monthPill} onPress={app.openMonthSheet}>
+          <Text style={styles.monthPillLabel}>{monthLabel(dashboardPeriod.year, dashboardPeriod.month)}</Text>
+          <Text style={styles.monthPillCaret}>▾</Text>
+          {isLatest && <Text style={styles.monthPillTag}>MÁS RECIENTE</Text>}
+        </Pressable>
       ) : (
         <Text style={styles.periodLabel}>Sin estados de cuenta procesados</Text>
       )}
@@ -88,7 +96,7 @@ export default function DashboardScreen() {
               <Text style={styles.warnDotText}>!</Text>
             </View>
             <Text style={styles.missingText}>
-              Falta el estado de cuenta de {state.latestPeriod ? monthLabel(state.latestPeriod.year, state.latestPeriod.month) : 'este periodo'} de {missing.map((b) => b.name).join(', ')}.
+              Falta el estado de cuenta de {dashboardPeriod ? monthLabel(dashboardPeriod.year, dashboardPeriod.month) : 'este periodo'} de {missing.map((b) => b.name).join(', ')}.
             </Text>
           </View>
           <Pressable style={styles.blackBtn} onPress={() => navigation.navigate('Statements')}>
@@ -107,7 +115,7 @@ export default function DashboardScreen() {
         </Card>
       )}
 
-      {state.latestPeriod && (
+      {dashboardPeriod && (
         <Card style={styles.balanceCard}>
           <Text style={styles.balanceLabel}>BALANCE NETO</Text>
           <View style={styles.balanceRow}>
@@ -139,7 +147,7 @@ export default function DashboardScreen() {
       )}
 
       {otrosRows.length > 0 && (
-        <Pressable style={styles.otrosRow} onPress={() => app.openCategoryDetail({ id: null, name: 'Sin categoría' })}>
+        <Pressable style={styles.otrosRow} onPress={() => app.openCategoryDetail({ id: null, name: 'Sin categoría', period: dashboardPeriod })}>
           <View style={styles.otrosDot}>
             <Text style={styles.otrosDotText}>?</Text>
           </View>
@@ -154,7 +162,7 @@ export default function DashboardScreen() {
             <Text style={styles.clearDotText}>✓</Text>
           </View>
           <Text style={styles.clearText}>
-            Los {activeBanks.length} estados de cuenta de {state.latestPeriod ? monthLabel(state.latestPeriod.year, state.latestPeriod.month) : 'este periodo'} están procesados.
+            Los {activeBanks.length} estados de cuenta de {dashboardPeriod ? monthLabel(dashboardPeriod.year, dashboardPeriod.month) : 'este periodo'} están procesados.
           </Text>
         </View>
       )}
@@ -167,8 +175,8 @@ export default function DashboardScreen() {
       </View>
 
       {activeBanks.map((b) => {
-        const statement = state.latestPeriod
-          ? state.bankStatements.find((s) => s.bank_id === b.id && s.statement_year === state.latestPeriod!.year && s.statement_month === state.latestPeriod!.month)
+        const statement = dashboardPeriod
+          ? state.bankStatements.find((s) => s.bank_id === b.id && s.statement_year === dashboardPeriod.year && s.statement_month === dashboardPeriod.month)
           : undefined;
         const ok = statement?.processing_status === 'processed';
         const bankTx = periodTx.filter((t) => t.bank_id === b.id);
@@ -225,7 +233,7 @@ export default function DashboardScreen() {
                 amount={'$' + n(c.amount)}
                 pct={Math.round((c.amount / catMax) * 100)}
                 color={colors.catColors[i]}
-                onPress={() => app.openCategoryDetail({ id: c.id === '__none__' ? null : c.id, name: c.name })}
+                onPress={() => app.openCategoryDetail({ id: c.id === '__none__' ? null : c.id, name: c.name, period: dashboardPeriod })}
               />
             ))}
           </View>
@@ -248,6 +256,21 @@ function initials(name: string) {
 const styles = StyleSheet.create({
   center: { paddingTop: 60, alignItems: 'center' },
   periodLabel: { fontFamily: fonts.sansSemibold, fontSize: 13, color: colors.ink },
+  monthPill: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 7,
+    paddingHorizontal: 13,
+    borderRadius: 999,
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.borderChip,
+  },
+  monthPillLabel: { fontSize: 13, fontFamily: fonts.sansSemibold, color: colors.ink },
+  monthPillCaret: { fontSize: 10, color: colors.textMuted },
+  monthPillTag: { fontFamily: fonts.mono, fontSize: 10, color: colors.textMuted, letterSpacing: 0.7 },
 
   emptyCard: { padding: 20, gap: 10, alignItems: 'flex-start' },
   emptyTitle: { fontSize: 15, fontFamily: fonts.sansSemibold, color: colors.ink },

@@ -2,18 +2,19 @@ import React, { useMemo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { colors, fonts } from '../theme';
 import { useApp } from '../context/AppContext';
+import { usePeriodTransactions } from '../hooks/usePeriodTransactions';
 import { money, monthLabel } from '../lib/format';
 
 export function CategoryDetailSheet() {
   const app = useApp();
   const { state } = app;
   const target = state.catDetail;
+  const { rows: periodTx } = usePeriodTransactions(target?.period ?? null);
 
   const rows = useMemo(() => {
     if (!target) return [];
-    return state.periodTransactions.filter((t) => t.is_expense && (target.id === null ? !t.category_id : t.category_id === target.id));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [target, state.periodTransactions]);
+    return periodTx.filter((t) => t.is_expense && (target.id === null ? !t.category_id : t.category_id === target.id));
+  }, [target, periodTx]);
 
   if (!target) return null;
   const total = rows.reduce((a, r) => a + Math.abs(r.amount), 0);
@@ -26,7 +27,7 @@ export function CategoryDetailSheet() {
       </View>
       <Text style={styles.subtitle}>
         {rows.length} {rows.length === 1 ? 'movimiento' : 'movimientos'}
-        {state.latestPeriod ? ` · ${monthLabel(state.latestPeriod.year, state.latestPeriod.month)}` : ''}
+        {target.period ? ` · ${monthLabel(target.period.year, target.period.month)}` : ''}
       </Text>
       <View style={styles.list}>
         {rows.map((r, idx) => (

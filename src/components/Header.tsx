@@ -4,9 +4,13 @@ import { DrawerNavigationProp } from '@react-navigation/drawer';
 import { useNavigation } from '@react-navigation/native';
 import { colors, fonts } from '../theme';
 import { RootDrawerParamList } from '../navigation';
+import { useApp } from '../context/AppContext';
+import { useAuth } from '../context/AuthContext';
 
 export function Header({ title }: { title: string }) {
   const navigation = useNavigation<DrawerNavigationProp<RootDrawerParamList>>();
+  const app = useApp();
+  const { session } = useAuth();
   return (
     <View style={styles.wrap}>
       <Pressable onPress={() => navigation.openDrawer()} style={styles.menuBtn} hitSlop={8}>
@@ -19,11 +23,21 @@ export function Header({ title }: { title: string }) {
         <View style={styles.bellIcon} />
         <View style={styles.bellDot} />
       </View>
-      <View style={styles.avatar}>
-        <Text style={styles.avatarText}>AR</Text>
-      </View>
+      <Pressable style={styles.avatar} onPress={() => app.openUserMenu()}>
+        <Text style={styles.avatarText}>{initials(session?.user.user_metadata?.full_name, session?.user.email)}</Text>
+      </Pressable>
     </View>
   );
+}
+
+function initials(fullName: string | undefined, email: string | undefined) {
+  const source = fullName?.trim() || email?.trim() || '';
+  if (!source) return '';
+  if (fullName?.trim()) {
+    const parts = fullName.trim().split(/\s+/);
+    return (parts[0][0] + (parts[1]?.[0] ?? '')).toUpperCase();
+  }
+  return source.slice(0, 2).toUpperCase();
 }
 
 const styles = StyleSheet.create({
